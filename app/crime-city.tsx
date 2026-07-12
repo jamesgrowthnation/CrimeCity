@@ -162,7 +162,8 @@ function claimableBlocks(state: GameState, crewId: number) {
   owned.forEach((block) => {
     adjacentIds(block, state.size).forEach((id) => {
       const owner = state.blocks[id].owner;
-      if (owner !== crewId && owner !== state.crews[crewId].allyId) ids.add(id);
+      const allyId = state.crews[crewId].allyId;
+      if (owner !== crewId && (allyId === null || owner !== allyId)) ids.add(id);
     });
   });
   return [...ids];
