@@ -78,7 +78,7 @@ const ACTIONS: { id: ActionId; label: string; hint: string; needsTarget?: boolea
   { id: "recruit", label: "Recruit", hint: "Add 3–6 crew for $120" },
   { id: "handguns", label: "Buy handguns", hint: "Add 2 weapons for $300" },
   { id: "machineguns", label: "Buy machine gun", hint: "Major combat power for $800" },
-  { id: "alliance", label: "Make alliance", hint: "Four-round pact with a rival", needsTarget: true },
+  { id: "alliance", label: "Alliance / break pact", hint: "Make or end a four-round pact", needsTarget: true },
   { id: "ambush", label: "Ambush rival", hint: "Damage an adjacent enemy crew", needsTarget: true },
   { id: "watch", label: "Watch rival", hint: "Defence bonus against one crew", needsTarget: true },
   { id: "racket", label: "Run rackets", hint: "Cash out your controlled blocks" },
@@ -169,6 +169,10 @@ function claimableBlocks(state: GameState, crewId: number) {
   return [...ids];
 }
 
+function isAdjacentToCrew(state: GameState, blockId: number, crewId: number) {
+  return adjacentIds(state.blocks[blockId], state.size).some((id) => state.blocks[id].owner === crewId);
+}
+
 function clamp(value: number, min = 0, max = 100) {
   return Math.max(min, Math.min(max, value));
 }
@@ -221,7 +225,11 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
   if (action === "alliance" && targetId !== undefined) {
     const partner = crews[targetId];
     if (!partner || partner.id === crew.id) report = `${crew.name} found nobody to negotiate with.`;
-    else if (crew.allyId === partner.id) report = `${crew.name} and ${partner.name} reaffirmed their pact.`;
+    else if (crew.allyId === partner.id) {
+      crew.allyId = null; partner.allyId = null; crew.allianceUntil = 0; partner.allianceUntil = 0;
+      crew.morale = clamp(crew.morale - 5); partner.morale = clamp(partner.morale - 5);
+      report = `${crew.name} ended its alliance with ${partner.name}.`;
+    }
     else if (crew.allyId !== null || partner.allyId !== null) report = `The alliance talks collapsed; one crew already has a pact.`;
     else {
       crew.allyId = partner.id; partner.allyId = crew.id;
@@ -238,8 +246,9 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
   }
 
   if (action === "ambush" && targetId !== undefined) {
-    const rival = crews[targetId];
-    const adjacent = blocks.some((block) => block.owner === crew.id && adjacentIds(block, state.size).some((id) => blocks[id].owner === targetId));
+    const targetBlock = blocks[targetId];
+    const rival = targetBlock?.owner === null || targetBlock?.owner === undefined ? null : crews[targetBlock.owner];
+    const adjacent = Boolean(targetBlock && isAdjacentToCrew(state, targetBlock.id, crew.id));
     if (!rival || rival.id === crew.id || !adjacent) report = `${crew.name} could not reach that rival for an ambush.`;
     else if (crew.allyId === rival.id) report = `${crew.name} refused to ambush an allied crew.`;
     else {
@@ -361,10 +370,13 @@ function chooseBotMove(state: GameState): { action: ActionId; target?: number } 
   if (crew.members < 9 && crew.cash >= 120) return { action: "recruit" };
   if (crew.cash >= 900 && crew.machineGuns < 2 && Math.random() > 0.55) return { action: "machineguns" };
   if (crew.cash >= 400 && crew.handguns < 4 && Math.random() > 0.62) return { action: "handguns" };
-  const rivals = state.crews.filter((c) => c.id !== crew.id && c.allyId === null);
+  const rivals = state.crews.filter((c) => c.id !== crew.id && c.allyId === null && c.seat === "bot");
   if (crew.allyId === null && state.round > 2 && rivals.length && Math.random() > 0.9) return { action: "alliance", target: rivals.sort((a, b) => a.blocks - b.blocks)[0].id };
   const adjacentRivals = state.crews.filter((c) => c.id !== crew.id && c.id !== crew.allyId && state.blocks.some((block) => block.owner === crew.id && adjacentIds(block, state.size).some((id) => state.blocks[id].owner === c.id)));
-  if (adjacentRivals.length && crew.machineGuns > 0 && Math.random() > 0.82) return { action: "ambush", target: adjacentRivals[0].id };
+  if (adjacentRivals.length && crew.machineGuns > 0 && Math.random() > 0.82) {
+    const rivalBlock = state.blocks.find((block) => block.owner === adjacentRivals[0].id && isAdjacentToCrew(state, block.id, crew.id));
+    if (rivalBlock) return { action: "ambush", target: rivalBlock.id };
+  }
   if (targets.length && crew.members >= 4 && Math.random() > 0.22) {
     const ranked = [...targets].sort((a, b) => {
       const aEnemy = state.blocks[a].owner === null ? 0 : 30;
@@ -453,9 +465,17 @@ export default function CrimeCity() {
 
   function executeHumanAction() {
     if (!game || !active || active.seat !== "human") return;
-    const needsBlock = selectedAction === "claim";
-    const needsRival = selectedAction === "alliance" || selectedAction === "ambush" || selectedAction === "watch";
+    const needsBlock = selectedAction === "claim" || selectedAction === "ambush";
+    const needsRival = selectedAction === "alliance" || selectedAction === "watch";
     if ((needsBlock && selectedBlock === null) || (needsRival && selectedRival === null)) return;
+    if (selectedAction === "alliance" && selectedRival !== null) {
+      const partner = game.crews[selectedRival];
+      const ending = active.allyId === partner.id;
+      const accepted = window.confirm(ending
+        ? `End the alliance with ${partner.name}? This uses one order and their blocks become attackable afterward.`
+        : `Form a four-round alliance with ${partner.name}? You cannot attack each other while the pact is active.`);
+      if (!accepted) return;
+    }
     setGame(resolveAction(game, selectedAction, needsBlock ? selectedBlock ?? undefined : selectedRival ?? undefined));
     setSelectedBlock(null);
     setSelectedRival(null);
@@ -517,18 +537,21 @@ export default function CrimeCity() {
               <div className="city-grid" style={{ gridTemplateColumns: `repeat(${game.size}, 1fr)`, gridTemplateRows: `repeat(${game.size}, 1fr)` }}>
                 {game.blocks.map((block) => {
                   const owner = block.owner === null ? null : game.crews[block.owner];
-                  const canClaim = active?.seat === "human" && selectedAction === "claim" && claimable.has(block.id);
+                  const legalClaim = selectedAction === "claim" && claimable.has(block.id);
+                  const legalAmbush = selectedAction === "ambush" && block.owner !== null && block.owner !== game.activeCrew && block.owner !== active?.allyId && isAdjacentToCrew(game, block.id, game.activeCrew);
+                  const canTarget = active?.seat === "human" && (legalClaim || legalAmbush);
+                  const allianceProtected = block.owner !== null && block.owner === active?.allyId && isAdjacentToCrew(game, block.id, game.activeCrew);
                   const selected = selectedBlock === block.id;
                   return (
                     <button
                       key={block.id}
-                      className={`city-block ${owner ? "owned" : "neutral"} ${canClaim ? "claimable" : ""} ${selected ? "selected" : ""}`}
+                      className={`city-block ${owner ? "owned" : "neutral"} ${canTarget ? "claimable" : ""} ${legalAmbush ? "ambushable" : ""} ${allianceProtected ? "alliance-protected" : ""} ${selected ? "selected" : ""}`}
                       style={{
                         "--owner": owner?.color ?? "#343c43",
                         "--owner-rgb": owner?.tint ?? "52,60,67",
                         "--h": `${22 + Math.floor(seededValue(block.id, 21) * 48)}%`,
                       } as React.CSSProperties}
-                      onClick={() => canClaim && setSelectedBlock(block.id)}
+                      onClick={() => canTarget && setSelectedBlock(block.id)}
                       aria-label={`${block.district}, ${block.building}, ${owner ? `controlled by ${owner.name}` : "neutral"}, value $${block.value}`}
                     >
                       <i className="building one" /><i className="building two" /><i className="building three" />
@@ -579,9 +602,9 @@ export default function CrimeCity() {
                     </button>
                   ))}
                 </div>
-                {(selectedAction === "alliance" || selectedAction === "ambush" || selectedAction === "watch") && <label className="rival-picker"><span>Target crew</span><select value={selectedRival ?? ""} onChange={(event) => setSelectedRival(Number(event.target.value))}><option value="" disabled>Choose a rival</option>{game.crews.filter((crew) => crew.id !== game.activeCrew).map((crew) => <option key={crew.id} value={crew.id}>{crew.name}{crew.id === active?.allyId ? " · allied" : ""}</option>)}</select></label>}
-                <button className="primary-button resolve-button" onClick={executeHumanAction} disabled={(selectedAction === "claim" && selectedBlock === null) || ((selectedAction === "alliance" || selectedAction === "ambush" || selectedAction === "watch") && selectedRival === null)}>
-                  {selectedAction === "claim" && selectedBlock === null ? "Select an outlined block" : "Resolve order"}<span>→</span>
+                {(selectedAction === "alliance" || selectedAction === "watch") && <label className="rival-picker"><span>Target crew</span><select value={selectedRival ?? ""} onChange={(event) => setSelectedRival(Number(event.target.value))}><option value="" disabled>Choose a rival</option>{game.crews.filter((crew) => crew.id !== game.activeCrew).map((crew) => <option key={crew.id} value={crew.id}>{crew.name}{crew.id === active?.allyId ? " · allied" : ""}</option>)}</select></label>}
+                <button className="primary-button resolve-button" onClick={executeHumanAction} disabled={((selectedAction === "claim" || selectedAction === "ambush") && selectedBlock === null) || ((selectedAction === "alliance" || selectedAction === "watch") && selectedRival === null)}>
+                  {(selectedAction === "claim" || selectedAction === "ambush") && selectedBlock === null ? `Select an outlined ${selectedAction === "ambush" ? "rival " : ""}block` : "Resolve order"}<span>→</span>
                 </button>
               </div>
             ) : (
