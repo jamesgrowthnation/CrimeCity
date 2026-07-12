@@ -69,17 +69,20 @@ The crews currently share the same starting statistics. Their colors and identit
 
 ## Turn structure
 
-Each crew issues one order per turn. After all six crews have acted, the round ends.
+Each crew resolves **four consecutive orders** during its turn. Order sequence matters because every result immediately affects the orders that follow. A crew could run rackets, buy weapons, rally morale, and then attack with its improved force.
 
-At the end of a round:
+After the fourth order, play passes to the next crew. A complete round contains 24 orders: four for each of the six crews.
 
-1. Every crew receives passive income from its controlled blocks.
+After all six crews finish:
+
+1. Passive block income is paid.
 2. Crew upkeep is deducted.
-3. Morale falls slightly, or more sharply if the crew has no cash.
-4. Heat falls slightly.
-5. A new round begins.
+3. Morale and heat are adjusted.
+4. Recruits and punks may be promoted.
+5. Alliance durations are checked.
+6. A new round begins.
 
-Bot-controlled crews act automatically. Their decisions consider available targets, turf value, crew strength, cash, morale, and heat.
+Bots use the same four-order structure and choose each new action after seeing the prior result.
 
 ## Orders
 
