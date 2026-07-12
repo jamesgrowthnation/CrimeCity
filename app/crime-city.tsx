@@ -40,6 +40,18 @@ type GameState = {
   winner: number | null;
 };
 
+type GameResult = {
+  id: string;
+  finishedAt: string;
+  citySize: number;
+  round: number;
+  winnerId: number;
+  victory: "Turf control" | "Notoriety";
+  positions: Array<Pick<Crew, "id" | "name" | "color" | "seat" | "blocks" | "notoriety" | "cash" | "members">>;
+};
+
+const HISTORY_KEY = "crimecity-game-history-v1";
+
 const CREW_BASE = [
   { name: "Red Crowns", motto: "Rule by reputation", color: "#ff3b3b", tint: "255,59,59" },
   { name: "Glass Tigers", motto: "Quiet. Fast. Final.", color: "#25d6e8", tint: "37,214,232" },
@@ -273,7 +285,7 @@ function CrewMark({ crew, compact = false }: { crew: Crew; compact?: boolean }) 
 }
 
 export default function CrimeCity() {
-  const [screen, setScreen] = useState<"home" | "setup" | "game">("home");
+  const [screen, setScreen] = useState<"home" | "setup" | "game" | "history">("home");
   const [citySize, setCitySize] = useState(8);
   const [seats, setSeats] = useState<SeatType[]>(["human", "bot", "bot", "bot", "bot", "bot"]);
   const [game, setGame] = useState<GameState | null>(null);
@@ -281,6 +293,39 @@ export default function CrimeCity() {
   const [selectedBlock, setSelectedBlock] = useState<number | null>(null);
   const [botAuto, setBotAuto] = useState(true);
   const [showRules, setShowRules] = useState(false);
+  const [history, setHistory] = useState<GameResult[]>([]);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(HISTORY_KEY);
+      if (saved) setHistory(JSON.parse(saved));
+    } catch {
+      // A blocked storage setting should never stop the game itself.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!game || game.winner === null) return;
+    const resultId = `${game.size}-${game.round}-${game.winner}-${game.log[0]}`;
+    setHistory((current) => {
+      if (current.some((result) => result.id === resultId)) return current;
+      const winner = game.crews[game.winner];
+      const positions = [...game.crews]
+        .sort((a, b) => b.blocks - a.blocks || b.notoriety - a.notoriety || b.cash - a.cash)
+        .map(({ id, name, color, seat, blocks, notoriety, cash, members }) => ({ id, name, color, seat, blocks, notoriety, cash, members }));
+      const next: GameResult[] = [{
+        id: resultId,
+        finishedAt: new Date().toISOString(),
+        citySize: game.size,
+        round: game.round,
+        winnerId: game.winner,
+        victory: winner.blocks >= Math.max(7, Math.ceil(game.blocks.length * 0.28)) ? "Turf control" : "Notoriety",
+        positions,
+      }, ...current].slice(0, 50);
+      try { window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, [game]);
 
   const active = game ? game.crews[game.activeCrew] : null;
   const claimable = useMemo(() => (game ? new Set(claimableBlocks(game, game.activeCrew)) : new Set<number>()), [game]);
@@ -324,6 +369,7 @@ export default function CrimeCity() {
           <button className="wordmark" onClick={() => setScreen("home")} aria-label="Return to CrimeCity home">CRIMECITY</button>
           <div className="round-chip"><span>City</span>{game.size}×{game.size}<i /> <span>Round</span>{game.round}</div>
           <div className="game-header-actions">
+            <button className="quiet-button" onClick={() => setScreen("history")}>History</button>
             <button className="quiet-button" onClick={() => setShowRules(true)}>Rules</button>
             <button className="quiet-button" onClick={() => setScreen("setup")}>New city</button>
           </div>
@@ -448,7 +494,8 @@ export default function CrimeCity() {
       <header className="site-header">
         <button className="wordmark" onClick={() => setScreen("home")}>CRIMECITY</button>
         <nav aria-label="Main navigation">
-          <button className="active" onClick={() => setScreen("home")}>Game</button>
+          <button className={screen === "home" ? "active" : ""} onClick={() => setScreen("home")}>Game</button>
+          <button className={screen === "history" ? "active" : ""} onClick={() => setScreen("history")}>History</button>
           <button onClick={() => document.getElementById("how")?.scrollIntoView({ behavior: "smooth" })}>How it plays</button>
           <button onClick={() => document.getElementById("crews")?.scrollIntoView({ behavior: "smooth" })}>Crews</button>
         </nav>
@@ -457,6 +504,8 @@ export default function CrimeCity() {
 
       {screen === "setup" ? (
         <SetupScreen citySize={citySize} setCitySize={setCitySize} seats={seats} toggleSeat={toggleSeat} onStart={startGame} onBack={() => setScreen("home")} />
+      ) : screen === "history" ? (
+        <HistoryScreen history={history} onBack={() => setScreen(game ? "game" : "home")} onNewGame={() => setScreen("setup")} />
       ) : (
         <>
           <section className="hero">
@@ -473,7 +522,7 @@ export default function CrimeCity() {
             <div className="hero-art" aria-label="Isometric CrimeCity tactical board">
               {/* Generated game art is intentionally rendered as a native responsive image. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/crimecity-board.webp" alt="An isometric dark city divided between six rival crews" />
+              <img src="/crimecity-board.png" alt="An isometric dark city divided between six rival crews" />
               <div className="art-scanline" />
             </div>
             <div className="hero-metrics">
@@ -512,6 +561,36 @@ export default function CrimeCity() {
       )}
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
     </main>
+  );
+}
+
+function HistoryScreen({ history, onBack, onNewGame }: { history: GameResult[]; onBack: () => void; onNewGame: () => void }) {
+  return (
+    <section className="history-screen">
+      <button className="back-button" onClick={onBack}>← Back</button>
+      <div className="history-heading">
+        <div><span>City archive</span><h1>Games won.<br />Positions settled.</h1></div>
+        <p>Every completed city is recorded on this device, including the winning crew and the final order of all six rivals.</p>
+      </div>
+      {history.length === 0 ? (
+        <div className="history-empty"><span>00</span><h2>No city has fallen yet.</h2><p>Complete a game and its final standings will appear here.</p><button className="primary-button" onClick={onNewGame}>Start a city <span>→</span></button></div>
+      ) : (
+        <div className="history-list">
+          {history.map((result, gameIndex) => {
+            const winner = result.positions.find((crew) => crew.id === result.winnerId)!;
+            return (
+              <article className="history-card" key={result.id}>
+                <header><span>Game {String(history.length - gameIndex).padStart(2, "0")}</span><time>{new Date(result.finishedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</time><b>{result.citySize}×{result.citySize} · Round {result.round}</b></header>
+                <div className="history-winner" style={{ "--crew": winner.color } as React.CSSProperties}><CrewMark crew={{ ...winner, tint: "", motto: "", heat: 0, morale: 0 }} /><div><span>Winner · {result.victory}</span><h2>{winner.name}</h2><p>{winner.blocks} blocks · {winner.notoriety} notoriety</p></div></div>
+                <div className="history-positions">
+                  {result.positions.map((crew, index) => <div key={crew.id} style={{ "--crew": crew.color } as React.CSSProperties}><strong>{index + 1}</strong><i /><span><b>{crew.name}</b><small>{crew.seat}</small></span><em>{crew.blocks} blocks</em><em>{crew.notoriety} notoriety</em><em>${crew.cash.toLocaleString()}</em></div>)}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
