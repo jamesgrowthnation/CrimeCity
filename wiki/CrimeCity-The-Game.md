@@ -279,7 +279,7 @@ Weapons improve both claims and ambushes. They are most effective when backed by
 
 ### Alliances
 
-A crew may form an alliance with one other unallied crew. The pact lasts four rounds.
+A human-controlled crew may form an alliance with one other unallied crew only after an explicit confirmation. Bots may form alliances with other bots, but cannot automatically place a human crew into a pact. The pact lasts four rounds and can be ended with a confirmed alliance order.
 
 While allied:
 
@@ -294,7 +294,7 @@ This formalizes the peace talks, information exchange, deals and crime-family di
 
 ### Ambush
 
-An ambush targets a rival whose turf touches the active crew's territory. It damages crew strength without transferring a block.
+An ambush targets a specific rival-owned block whose turf touches the active crew's territory. The player selects that outlined enemy block directly on the city map. It damages crew strength without transferring the block.
 
 Success depends on:
 
