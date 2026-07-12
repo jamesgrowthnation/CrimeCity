@@ -43,6 +43,7 @@ type GameState = {
   blocks: Block[];
   crews: Crew[];
   activeCrew: number;
+  ordersUsed: number;
   round: number;
   log: string[];
   winner: number | null;
@@ -139,6 +140,7 @@ function createGame(size: number, seats: SeatType[]): GameState {
     blocks,
     crews,
     activeCrew: 0,
+    ordersUsed: 0,
     round: 1,
     log: ["Six crews enter the city. No block stays neutral for long."],
     winner: null,
@@ -315,9 +317,11 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
     }
   }
 
-  const nextCrew = (state.activeCrew + 1) % crews.length;
+  const completedTurn = state.ordersUsed + 1 >= 4;
+  const nextCrew = completedTurn ? (state.activeCrew + 1) % crews.length : state.activeCrew;
+  const ordersUsed = completedTurn ? 0 : state.ordersUsed + 1;
   let round = state.round;
-  if (nextCrew === 0) {
+  if (completedTurn && nextCrew === 0) {
     round += 1;
     crews.forEach((c) => {
       const passive = blocks.filter((block) => block.owner === c.id).reduce((sum, block) => sum + Math.round(block.value * 0.3), 0);
@@ -341,6 +345,7 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
     blocks,
     crews,
     activeCrew: nextCrew,
+    ordersUsed,
     round,
     winner,
     log: [report, ...state.log].filter(Boolean).slice(0, 8),
@@ -465,7 +470,7 @@ export default function CrimeCity() {
       <main className="game-shell">
         <header className="game-header">
           <button className="wordmark" onClick={() => setScreen("home")} aria-label="Return to CrimeCity home">CRIMECITY</button>
-          <div className="round-chip"><span>City</span>{game.size}×{game.size}<i /> <span>Round</span>{game.round}</div>
+          <div className="round-chip"><span>City</span>{game.size}×{game.size}<i /> <span>Round</span>{game.round}<i /> <span>Order</span>{game.ordersUsed + 1}/4</div>
           <div className="game-header-actions">
             <button className="quiet-button" onClick={() => setScreen("history")}>History</button>
             <button className="quiet-button" onClick={() => setShowRules(true)}>Rules</button>
@@ -565,7 +570,7 @@ export default function CrimeCity() {
               </div>
             ) : active?.seat === "human" ? (
               <div className="orders-panel">
-                <div className="panel-heading"><span>Issue one order</span><b>{selectedAction === "claim" ? "Select turf" : "Ready"}</b></div>
+                <div className="panel-heading"><span>Four-order turn</span><b>{4 - game.ordersUsed} remaining</b></div>
                 <div className="action-list">
                   {ACTIONS.map((action) => (
                     <button key={action.id} className={selectedAction === action.id ? "selected" : ""} onClick={() => { setSelectedAction(action.id); setSelectedBlock(null); setSelectedRival(null); }}>
@@ -581,8 +586,8 @@ export default function CrimeCity() {
             ) : (
               <div className="bot-panel">
                 <span className="bot-icon">BOT</span>
-                <h3>{botAuto ? "Planning the next move" : "Autoplay paused"}</h3>
-                <p>Bots weigh turf value, crew strength, heat and morale before acting.</p>
+                <h3>{botAuto ? `Planning order ${game.ordersUsed + 1} of 4` : "Autoplay paused"}</h3>
+                <p>Bots weigh turf value, crew strength, heat and morale across four consecutive orders.</p>
                 <button className="primary-button" onClick={() => setBotAuto((value) => !value)}>{botAuto ? "Pause autoplay" : "Resume autoplay"}<span>{botAuto ? "Ⅱ" : "▶"}</span></button>
               </div>
             )}
@@ -638,7 +643,7 @@ export default function CrimeCity() {
 
           <section className="how-section" id="how">
             <div className="section-kicker"><span>01</span> How it plays</div>
-            <div className="section-heading"><h2>One order.<br />Then the city answers.</h2><p>The original postal-game tension, rebuilt for a fast browser session. Every crew makes one consequential move before the next round begins.</p></div>
+            <div className="section-heading"><h2>Four orders.<br />Then the city answers.</h2><p>Sequence four moves per crew turn: buy weapons before an attack, recruit before an ambush, or use every order to seize momentum.</p></div>
             <div className="step-grid">
               <article><b>01</b><h3>Build your crew</h3><p>Recruit operators, promote veterans and buy weapons to turn street income into real combat power.</p></article>
               <article><b>02</b><h3>Read the map</h3><p>Every adjacent block has a different value. Expand into easy ground or challenge a rival&apos;s key racket.</p></article>
@@ -738,7 +743,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
         <button className="modal-close" onClick={onClose} aria-label="Close rules">×</button>
         <span className="eyebrow">Field manual // CC-01</span><h2>How to take the city</h2>
         <div className="rules-grid">
-          <article><b>01</b><h3>Take one turn</h3><p>Each crew issues one order. After all six act, passive block income lands, upkeep is paid, morale slips and a new round begins.</p></article>
+          <article><b>01</b><h3>Plan four orders</h3><p>Each crew resolves four consecutive orders. Their sequence matters because purchases and alliances take effect immediately.</p></article>
           <article><b>02</b><h3>Expand carefully</h3><p>You can claim only blocks next to your existing turf. Neutral blocks resist based on value; rival blocks also use the defender&apos;s crew and morale.</p></article>
           <article><b>03</b><h3>Build combat power</h3><p>Recruits promote into punks and pros. Handguns and machine guns strengthen claims and ambushes, but purchases create heat.</p></article>
           <article><b>04</b><h3>Use diplomacy</h3><p>Four-round alliances prevent attacks and provide limited combat support. Watch orders improve defence against one chosen rival.</p></article>
