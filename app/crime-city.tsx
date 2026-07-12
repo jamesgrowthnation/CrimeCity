@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 type SeatType = "human" | "bot";
-type ActionId = "claim" | "recruit" | "racket" | "rally" | "laylow";
+type ActionId = "claim" | "recruit" | "racket" | "rally" | "laylow" | "handguns" | "machineguns" | "alliance" | "ambush" | "watch";
 
 type Crew = {
   id: number;
@@ -18,6 +18,14 @@ type Crew = {
   morale: number;
   notoriety: number;
   blocks: number;
+  recruits: number;
+  punks: number;
+  pros: number;
+  handguns: number;
+  machineGuns: number;
+  allyId: number | null;
+  allianceUntil: number;
+  watchId: number | null;
 };
 
 type Block = {
@@ -67,6 +75,11 @@ const BUILDINGS = ["Tenements", "Warehouse", "Night Market", "Garage", "Club", "
 const ACTIONS: { id: ActionId; label: string; hint: string; needsTarget?: boolean }[] = [
   { id: "claim", label: "Claim block", hint: "Expand into adjacent turf", needsTarget: true },
   { id: "recruit", label: "Recruit", hint: "Add 3–6 crew for $120" },
+  { id: "handguns", label: "Buy handguns", hint: "Add 2 weapons for $300" },
+  { id: "machineguns", label: "Buy machine gun", hint: "Major combat power for $800" },
+  { id: "alliance", label: "Make alliance", hint: "Four-round pact with a rival", needsTarget: true },
+  { id: "ambush", label: "Ambush rival", hint: "Damage an adjacent enemy crew", needsTarget: true },
+  { id: "watch", label: "Watch rival", hint: "Defence bonus against one crew", needsTarget: true },
   { id: "racket", label: "Run rackets", hint: "Cash out your controlled blocks" },
   { id: "rally", label: "Rally crew", hint: "Spend $90 to restore morale" },
   { id: "laylow", label: "Lay low", hint: "Reduce heat and notoriety" },
@@ -96,6 +109,14 @@ function createGame(size: number, seats: SeatType[]): GameState {
     morale: 72,
     notoriety: 10,
     blocks: 1,
+    recruits: 7,
+    punks: 4,
+    pros: 1,
+    handguns: 0,
+    machineGuns: 0,
+    allyId: null,
+    allianceUntil: 0,
+    watchId: null,
   }));
   const blocks: Block[] = [];
   for (let y = 0; y < size; y += 1) {
@@ -138,7 +159,8 @@ function claimableBlocks(state: GameState, crewId: number) {
   const ids = new Set<number>();
   owned.forEach((block) => {
     adjacentIds(block, state.size).forEach((id) => {
-      if (state.blocks[id].owner !== crewId) ids.add(id);
+      const owner = state.blocks[id].owner;
+      if (owner !== crewId && owner !== state.crews[crewId].allyId) ids.add(id);
     });
   });
   return [...ids];
@@ -146,6 +168,20 @@ function claimableBlocks(state: GameState, crewId: number) {
 
 function clamp(value: number, min = 0, max = 100) {
   return Math.max(min, Math.min(max, value));
+}
+
+function combatPower(crew: Crew) {
+  return crew.recruits + crew.punks * 2.2 + crew.pros * 4.5 + crew.handguns * 2.5 + crew.machineGuns * 7;
+}
+
+function takeLosses(crew: Crew, requested: number) {
+  let remaining = Math.min(requested, Math.max(0, crew.members - 3));
+  const losses = remaining;
+  const recruitsLost = Math.min(crew.recruits, remaining); crew.recruits -= recruitsLost; remaining -= recruitsLost;
+  const punksLost = Math.min(crew.punks, remaining); crew.punks -= punksLost; remaining -= punksLost;
+  crew.pros = Math.max(1, crew.pros - remaining);
+  crew.members -= losses;
+  return losses;
 }
 
 function resolveAction(state: GameState, action: ActionId, targetId?: number): GameState {
@@ -162,9 +198,56 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
       const gain = 3 + Math.floor(Math.random() * 4);
       crew.cash -= 120;
       crew.members += gain;
+      crew.recruits += gain;
       crew.heat = clamp(crew.heat + 3);
       crew.morale = clamp(crew.morale + 2);
       report = `${crew.name} recruited ${gain} new operators.`;
+    }
+  }
+
+  if (action === "handguns") {
+    if (crew.cash < 300) report = `${crew.name} could not afford the handgun deal.`;
+    else { crew.cash -= 300; crew.handguns += 2; crew.heat = clamp(crew.heat + 4); report = `${crew.name} bought 2 handguns for the arsenal.`; }
+  }
+
+  if (action === "machineguns") {
+    if (crew.cash < 800) report = `${crew.name} could not afford a machine gun.`;
+    else { crew.cash -= 800; crew.machineGuns += 1; crew.heat = clamp(crew.heat + 9); crew.notoriety = clamp(crew.notoriety + 4); report = `${crew.name} acquired a machine gun. The street noticed.`; }
+  }
+
+  if (action === "alliance" && targetId !== undefined) {
+    const partner = crews[targetId];
+    if (!partner || partner.id === crew.id) report = `${crew.name} found nobody to negotiate with.`;
+    else if (crew.allyId === partner.id) report = `${crew.name} and ${partner.name} reaffirmed their pact.`;
+    else if (crew.allyId !== null || partner.allyId !== null) report = `The alliance talks collapsed; one crew already has a pact.`;
+    else {
+      crew.allyId = partner.id; partner.allyId = crew.id;
+      crew.allianceUntil = state.round + 4; partner.allianceUntil = state.round + 4;
+      crew.morale = clamp(crew.morale + 5); partner.morale = clamp(partner.morale + 5);
+      report = `${crew.name} and ${partner.name} formed a four-round alliance.`;
+    }
+  }
+
+  if (action === "watch" && targetId !== undefined) {
+    const rival = crews[targetId];
+    if (!rival || rival.id === crew.id) report = `${crew.name} failed to identify a rival.`;
+    else { crew.watchId = rival.id; report = `${crew.name} is now watching ${rival.name}.`; }
+  }
+
+  if (action === "ambush" && targetId !== undefined) {
+    const rival = crews[targetId];
+    const adjacent = blocks.some((block) => block.owner === crew.id && adjacentIds(block, state.size).some((id) => blocks[id].owner === targetId));
+    if (!rival || rival.id === crew.id || !adjacent) report = `${crew.name} could not reach that rival for an ambush.`;
+    else if (crew.allyId === rival.id) report = `${crew.name} refused to ambush an allied crew.`;
+    else {
+      const strike = combatPower(crew) * (0.25 + crew.morale / 400) + Math.random() * 12;
+      const defence = combatPower(rival) * (rival.watchId === crew.id ? 0.42 : 0.3) + Math.random() * 10;
+      crew.heat = clamp(crew.heat + 12);
+      if (strike > defence) {
+        const losses = takeLosses(rival, 2 + Math.floor((strike - defence) / 10));
+        rival.morale = clamp(rival.morale - 12); crew.notoriety = clamp(crew.notoriety + 8);
+        report = `${crew.name} ambushed ${rival.name}, costing them ${losses} members.`;
+      } else { takeLosses(crew, 1); crew.morale = clamp(crew.morale - 5); report = `${rival.name} anticipated ${crew.name}'s ambush.`; }
     }
   }
 
@@ -205,26 +288,27 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
       report = `${crew.name} lacks the people to push into new turf.`;
     } else {
       const defender = target.owner === null ? null : crews[target.owner];
-      const attack = crew.members * (0.65 + crew.morale / 180) + Math.random() * 15;
+      const allianceSupport = crew.allyId !== null ? combatPower(crews[crew.allyId]) * 0.08 : 0;
+      const attack = combatPower(crew) * (0.48 + crew.morale / 220) + allianceSupport + Math.random() * 15;
       const defence = defender
-        ? defender.members * (0.45 + defender.morale / 220) + target.value / 8 + Math.random() * 14
+        ? combatPower(defender) * (defender.watchId === crew.id ? 0.62 : 0.52) + defender.morale / 5 + target.value / 8 + Math.random() * 14
         : target.value / 6 + Math.random() * 10;
       crew.heat = clamp(crew.heat + 7);
       if (attack >= defence) {
         if (defender) {
           defender.blocks = Math.max(0, defender.blocks - 1);
-          defender.members = Math.max(3, defender.members - 2);
+          takeLosses(defender, 2);
           defender.morale = clamp(defender.morale - 8);
         }
         target.owner = crew.id;
         crew.blocks += 1;
-        crew.members = Math.max(3, crew.members - 1);
+        takeLosses(crew, 1);
         crew.notoriety = clamp(crew.notoriety + (defender ? 9 : 5));
         report = defender
           ? `${crew.name} forced ${defender.name} out of ${target.district}.`
           : `${crew.name} took a ${target.building.toLowerCase()} block in ${target.district}.`;
       } else {
-        crew.members = Math.max(3, crew.members - 2);
+        takeLosses(crew, 2);
         crew.morale = clamp(crew.morale - 6);
         report = `${crew.name} was turned back at ${target.district}.`;
       }
@@ -241,6 +325,10 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
       c.cash = Math.max(0, c.cash + passive - upkeep);
       c.morale = clamp(c.morale - (c.cash === 0 ? 8 : 2));
       c.heat = clamp(c.heat - 2);
+      const promotedToPunk = Math.min(c.recruits, Math.max(1, Math.floor(c.recruits * 0.12)));
+      c.recruits -= promotedToPunk; c.punks += promotedToPunk;
+      if (round % 3 === 0 && c.punks > 2) { c.punks -= 1; c.pros += 1; }
+      if (c.allyId !== null && round > c.allianceUntil) { c.allyId = null; c.allianceUntil = 0; }
     });
   }
 
@@ -265,6 +353,12 @@ function chooseBotMove(state: GameState): { action: ActionId; target?: number } 
   if (crew.heat > 66) return { action: "laylow" };
   if (crew.morale < 42 && crew.cash >= 90) return { action: "rally" };
   if (crew.members < 9 && crew.cash >= 120) return { action: "recruit" };
+  if (crew.cash >= 900 && crew.machineGuns < 2 && Math.random() > 0.55) return { action: "machineguns" };
+  if (crew.cash >= 400 && crew.handguns < 4 && Math.random() > 0.62) return { action: "handguns" };
+  const rivals = state.crews.filter((c) => c.id !== crew.id && c.allyId === null);
+  if (crew.allyId === null && state.round > 2 && rivals.length && Math.random() > 0.9) return { action: "alliance", target: rivals.sort((a, b) => a.blocks - b.blocks)[0].id };
+  const adjacentRivals = state.crews.filter((c) => c.id !== crew.id && c.id !== crew.allyId && state.blocks.some((block) => block.owner === crew.id && adjacentIds(block, state.size).some((id) => state.blocks[id].owner === c.id)));
+  if (adjacentRivals.length && crew.machineGuns > 0 && Math.random() > 0.82) return { action: "ambush", target: adjacentRivals[0].id };
   if (targets.length && crew.members >= 4 && Math.random() > 0.22) {
     const ranked = [...targets].sort((a, b) => {
       const aEnemy = state.blocks[a].owner === null ? 0 : 30;
@@ -276,7 +370,7 @@ function chooseBotMove(state: GameState): { action: ActionId; target?: number } 
   return { action: "racket" };
 }
 
-function CrewMark({ crew, compact = false }: { crew: Crew; compact?: boolean }) {
+function CrewMark({ crew, compact = false }: { crew: Pick<Crew, "id" | "color">; compact?: boolean }) {
   return (
     <span className={`crew-mark ${compact ? "compact" : ""}`} style={{ "--crew": crew.color } as React.CSSProperties}>
       {crew.id + 1}
@@ -291,6 +385,7 @@ export default function CrimeCity() {
   const [game, setGame] = useState<GameState | null>(null);
   const [selectedAction, setSelectedAction] = useState<ActionId>("claim");
   const [selectedBlock, setSelectedBlock] = useState<number | null>(null);
+  const [selectedRival, setSelectedRival] = useState<number | null>(null);
   const [botAuto, setBotAuto] = useState(true);
   const [showRules, setShowRules] = useState(false);
   const [history, setHistory] = useState<GameResult[]>([]);
@@ -346,15 +441,18 @@ export default function CrimeCity() {
     setGame(createGame(citySize, seats));
     setSelectedAction("claim");
     setSelectedBlock(null);
+    setSelectedRival(null);
     setScreen("game");
   }
 
   function executeHumanAction() {
     if (!game || !active || active.seat !== "human") return;
-    const needsTarget = selectedAction === "claim";
-    if (needsTarget && selectedBlock === null) return;
-    setGame(resolveAction(game, selectedAction, selectedBlock ?? undefined));
+    const needsBlock = selectedAction === "claim";
+    const needsRival = selectedAction === "alliance" || selectedAction === "ambush" || selectedAction === "watch";
+    if ((needsBlock && selectedBlock === null) || (needsRival && selectedRival === null)) return;
+    setGame(resolveAction(game, selectedAction, needsBlock ? selectedBlock ?? undefined : selectedRival ?? undefined));
     setSelectedBlock(null);
+    setSelectedRival(null);
   }
 
   function toggleSeat(id: number) {
@@ -452,6 +550,11 @@ export default function CrimeCity() {
               <div><span>Notoriety</span><strong>{active?.notoriety}</strong></div>
               <div><span>Turf</span><strong>{active?.blocks}/{targetBlocks}</strong></div>
             </div>
+            <div className="crew-depth">
+              <div><span>Ranks</span><b>{active?.recruits}R · {active?.punks}P · {active?.pros}Pro</b></div>
+              <div><span>Arsenal</span><b>{active?.handguns} HG · {active?.machineGuns} MG</b></div>
+              <div><span>Alliance</span><b>{active?.allyId !== null && active?.allyId !== undefined ? game.crews[active.allyId].name : "None"}</b></div>
+            </div>
 
             {game.winner !== null ? (
               <div className="winner-panel" style={{ "--crew": game.crews[game.winner].color } as React.CSSProperties}>
@@ -465,12 +568,13 @@ export default function CrimeCity() {
                 <div className="panel-heading"><span>Issue one order</span><b>{selectedAction === "claim" ? "Select turf" : "Ready"}</b></div>
                 <div className="action-list">
                   {ACTIONS.map((action) => (
-                    <button key={action.id} className={selectedAction === action.id ? "selected" : ""} onClick={() => { setSelectedAction(action.id); setSelectedBlock(null); }}>
+                    <button key={action.id} className={selectedAction === action.id ? "selected" : ""} onClick={() => { setSelectedAction(action.id); setSelectedBlock(null); setSelectedRival(null); }}>
                       <span>{action.label}</span><small>{action.hint}</small><i />
                     </button>
                   ))}
                 </div>
-                <button className="primary-button resolve-button" onClick={executeHumanAction} disabled={selectedAction === "claim" && selectedBlock === null}>
+                {(selectedAction === "alliance" || selectedAction === "ambush" || selectedAction === "watch") && <label className="rival-picker"><span>Target crew</span><select value={selectedRival ?? ""} onChange={(event) => setSelectedRival(Number(event.target.value))}><option value="" disabled>Choose a rival</option>{game.crews.filter((crew) => crew.id !== game.activeCrew).map((crew) => <option key={crew.id} value={crew.id}>{crew.name}{crew.id === active?.allyId ? " · allied" : ""}</option>)}</select></label>}
+                <button className="primary-button resolve-button" onClick={executeHumanAction} disabled={(selectedAction === "claim" && selectedBlock === null) || ((selectedAction === "alliance" || selectedAction === "ambush" || selectedAction === "watch") && selectedRival === null)}>
                   {selectedAction === "claim" && selectedBlock === null ? "Select an outlined block" : "Resolve order"}<span>→</span>
                 </button>
               </div>
@@ -512,7 +616,7 @@ export default function CrimeCity() {
             <div className="hero-copy">
               <span className="eyebrow">Six crews. One city.</span>
               <h1>The city is<br />yours to take.</h1>
-              <p>Recruit your crew, seize the blocks and run the rackets in a tactical strategy game built for humans, bots—or both.</p>
+              <p>Recruit and promote your crew, build an arsenal, negotiate alliances and seize the blocks in a tactical strategy game for humans, bots—or both.</p>
               <div className="hero-actions">
                 <button className="primary-button hero-primary" onClick={() => setScreen("setup")}>Start a new city <span>→</span></button>
                 <button className="text-button" onClick={() => document.getElementById("how")?.scrollIntoView({ behavior: "smooth" })}>How it plays <span>→</span></button>
@@ -536,9 +640,9 @@ export default function CrimeCity() {
             <div className="section-kicker"><span>01</span> How it plays</div>
             <div className="section-heading"><h2>One order.<br />Then the city answers.</h2><p>The original postal-game tension, rebuilt for a fast browser session. Every crew makes one consequential move before the next round begins.</p></div>
             <div className="step-grid">
-              <article><b>01</b><h3>Build your crew</h3><p>Recruit operators, raise morale and turn modest street income into a force that can hold ground.</p></article>
+              <article><b>01</b><h3>Build your crew</h3><p>Recruit operators, promote veterans and buy weapons to turn street income into real combat power.</p></article>
               <article><b>02</b><h3>Read the map</h3><p>Every adjacent block has a different value. Expand into easy ground or challenge a rival&apos;s key racket.</p></article>
-              <article><b>03</b><h3>Manage the heat</h3><p>Fast money attracts attention. Push too hard and your strongest turn may become a forced retreat.</p></article>
+              <article><b>03</b><h3>Make your deals</h3><p>Form temporary alliances, watch a dangerous rival or break an enemy crew with an ambush.</p></article>
               <article><b>04</b><h3>Own the city</h3><p>Control 28% of the blocks or drive notoriety to 100 before another crew does.</p></article>
             </div>
           </section>
@@ -636,8 +740,10 @@ function RulesModal({ onClose }: { onClose: () => void }) {
         <div className="rules-grid">
           <article><b>01</b><h3>Take one turn</h3><p>Each crew issues one order. After all six act, passive block income lands, upkeep is paid, morale slips and a new round begins.</p></article>
           <article><b>02</b><h3>Expand carefully</h3><p>You can claim only blocks next to your existing turf. Neutral blocks resist based on value; rival blocks also use the defender&apos;s crew and morale.</p></article>
-          <article><b>03</b><h3>Balance the crew</h3><p>Recruiting adds people. Rackets generate cash and heat. Rallying repairs morale. Laying low reduces police attention at the cost of momentum.</p></article>
-          <article><b>04</b><h3>Win two ways</h3><p>Control 28% of the city&apos;s blocks or reach 100 notoriety. A compact city ends quickly; an empire rewards long-term positioning.</p></article>
+          <article><b>03</b><h3>Build combat power</h3><p>Recruits promote into punks and pros. Handguns and machine guns strengthen claims and ambushes, but purchases create heat.</p></article>
+          <article><b>04</b><h3>Use diplomacy</h3><p>Four-round alliances prevent attacks and provide limited combat support. Watch orders improve defence against one chosen rival.</p></article>
+          <article><b>05</b><h3>Strike rivals</h3><p>Ambush an adjacent enemy to damage its crew without taking turf. Arsenal, rank, morale and counter-intelligence affect the result.</p></article>
+          <article><b>06</b><h3>Win two ways</h3><p>Control 28% of the city&apos;s blocks or reach 100 notoriety. A compact city ends quickly; an empire rewards long-term positioning.</p></article>
         </div>
         <button className="primary-button" onClick={onClose}>Understood <span>→</span></button>
       </section>
