@@ -247,6 +247,81 @@ Potential future extensions include:
 - Public leaderboards and statistics
 - Replays and turn-by-turn match archives
 
+## Expanded gang systems
+
+CrimeCity now adapts several of the deeper systems documented in the original *It's a Crime!* rulebook.
+
+### Crew ranks and promotion
+
+Gang members are divided into three experience levels:
+
+- **Recruits** provide basic strength.
+- **Punks** are experienced members with greater combat value.
+- **Pros** are gang leaders and the most effective fighters.
+
+New members enter as recruits. At the end of every round, some recruits are promoted to punks. Every third round, an eligible punk is promoted to pro. Losses are taken from recruits first, then punks, while every gang retains at least one pro.
+
+This follows the original game's distinction between 'cruits, punks and pros, where combat values increased sharply with experience.
+
+### Arsenal
+
+Crews can spend an order and cash to improve their combat strength:
+
+| Purchase | Cost | Effect | Additional consequence |
+|---|---:|---|---|
+| Two handguns | $300 | Moderate permanent combat bonus | +4 heat |
+| One machine gun | $800 | Large permanent combat bonus | +9 heat and +4 notoriety |
+
+Weapons improve both claims and ambushes. They are most effective when backed by a trained crew. The original rules similarly offered shotguns and submachine guns as special items used in control, ambush and robbery orders.
+
+### Alliances
+
+A crew may form an alliance with one other unallied crew. The pact lasts four rounds.
+
+While allied:
+
+- The two crews cannot claim each other's blocks.
+- They cannot ambush each other.
+- Each contributes a limited support bonus to the other's territorial claims.
+- Both receive an immediate morale increase when the deal is formed.
+
+An alliance does not create a shared victory. Each crew still competes independently for turf or notoriety, so allies may become rivals again when the pact expires.
+
+This formalizes the peace talks, information exchange, deals and crime-family diplomacy that made the original play-by-mail game strategically complex.
+
+### Ambush
+
+An ambush targets a rival whose turf touches the active crew's territory. It damages crew strength without transferring a block.
+
+Success depends on:
+
+- Crew ranks
+- Handguns and machine guns
+- Morale
+- The target's defensive preparation
+- Tactical uncertainty
+
+A successful ambush removes rival members, lowers rival morale, increases the attacker's notoriety and generates substantial heat. A failed ambush costs the attacker personnel and morale.
+
+### Watch rival
+
+A crew can place a standing watch order on one rival. The order remains active until replaced.
+
+Watching a rival provides a significant defensive bonus when that crew tries to claim the watcher's territory or stage an ambush. This adapts the original **Defend Against Gang** order, which let a player prepare specifically for one opponent.
+
+### Alliance and arsenal strategy
+
+- Handguns are efficient early protection; machine guns are expensive but decisive in sustained conflict.
+- A weak crew can use an alliance to survive while rebuilding its ranks and cash.
+- An alliance with the second-place crew may be more dangerous than fighting alone because only one ally can ultimately win.
+- Watch the leading aggressor before it reaches your border.
+- Ambush before a turf attack to reduce a strong defender, but account for the heat it creates.
+- Promotions reward survival: preserving experienced punks and pros can matter more than repeatedly buying recruits.
+
+### Research basis
+
+The expanded systems draw from the [official KJC gang and city rules](https://www.kjcgames.com/crime/index.php?page=2&rule_page=2), [movement, communication and battle rules](https://www.kjcgames.com/crime/index.php?page=2&rule_page=3), [official order list](https://www.kjcgames.com/crime/index.php?page=2&rule_page=4), [progression and Boss Level rules](https://www.kjcgames.com/crime/index.php?page=2&rule_page=6), and [combat-value reference](https://www.kjcgames.com/crime/index.php?page=2&rule_page=8). CrimeCity compresses those ideas into an original six-player browser ruleset rather than reproducing the PBM game's calculations.
+
 ## Sources and further reading
 
 - [*It's a Crime!* history](https://en.wikipedia.org/wiki/It%27s_a_Crime_%28play-by-mail_game%29)
