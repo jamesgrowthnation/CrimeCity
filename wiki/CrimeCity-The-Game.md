@@ -181,6 +181,8 @@ The attacker draws strength from crew size and morale, plus a random tactical fa
 
 This means the largest crew is favored but never guaranteed to win. Timing, morale, target selection, and risk management matter.
 
+After every turf attack or ambush, the **Fight Report** opens in the Street Wire. It records the exact force sent by both sides: recruits, punks and pros; handguns and machine guns; the weapon loadout assigned by rank; base combat strength; morale, alliance, watch, block-cover and random tactical modifiers; final strength; casualties; and the outcome. Because the report uses the values captured by the combat engine at the instant the order resolves, its totals are the actual result rather than an estimate.
+
 ## Strategy
 
 A reliable early plan is to recruit once, expand through valuable neutral blocks, and use rackets to fund further growth. But no single sequence is always correct.
