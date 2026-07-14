@@ -38,6 +38,30 @@ type Block = {
   building: string;
 };
 
+type CombatSide = {
+  crewId: number | null;
+  name: string;
+  color: string;
+  recruits: number;
+  punks: number;
+  pros: number;
+  handguns: number;
+  machineGuns: number;
+  baseStrength: number;
+  modifiers: string[];
+  totalStrength: number;
+  losses: number;
+};
+
+type CombatReport = {
+  id: string;
+  kind: "Turf attack" | "Ambush";
+  location: string;
+  outcome: string;
+  attacker: CombatSide;
+  defender: CombatSide;
+};
+
 type GameState = {
   size: number;
   blocks: Block[];
@@ -46,6 +70,7 @@ type GameState = {
   ordersUsed: number;
   round: number;
   log: string[];
+  lastCombat: CombatReport | null;
   winner: number | null;
 };
 
@@ -143,6 +168,7 @@ function createGame(size: number, seats: SeatType[]): GameState {
     ordersUsed: 0,
     round: 1,
     log: ["Six crews enter the city. No block stays neutral for long."],
+    lastCombat: null,
     winner: null,
   };
 }
@@ -181,6 +207,23 @@ function combatPower(crew: Crew) {
   return crew.recruits + crew.punks * 2.2 + crew.pros * 4.5 + crew.handguns * 2.5 + crew.machineGuns * 7;
 }
 
+function combatSide(crew: Crew, totalStrength: number, modifiers: string[], losses = 0): CombatSide {
+  return {
+    crewId: crew.id,
+    name: crew.name,
+    color: crew.color,
+    recruits: crew.recruits,
+    punks: crew.punks,
+    pros: crew.pros,
+    handguns: crew.handguns,
+    machineGuns: crew.machineGuns,
+    baseStrength: combatPower(crew),
+    modifiers,
+    totalStrength,
+    losses,
+  };
+}
+
 function takeLosses(crew: Crew, requested: number) {
   let remaining = Math.min(requested, Math.max(0, crew.members - 3));
   const losses = remaining;
@@ -197,6 +240,7 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
   const blocks = state.blocks.map((block) => ({ ...block }));
   const crew = crews[state.activeCrew];
   let report = "";
+  let lastCombat = state.lastCombat;
 
   if (action === "recruit") {
     if (crew.cash < 120) {
@@ -252,14 +296,22 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
     if (!rival || rival.id === crew.id || !adjacent) report = `${crew.name} could not reach that rival for an ambush.`;
     else if (crew.allyId === rival.id) report = `${crew.name} refused to ambush an allied crew.`;
     else {
-      const strike = combatPower(crew) * (0.25 + crew.morale / 400) + Math.random() * 12;
-      const defence = combatPower(rival) * (rival.watchId === crew.id ? 0.42 : 0.3) + Math.random() * 10;
+      const attackMultiplier = 0.25 + crew.morale / 400;
+      const defenceMultiplier = rival.watchId === crew.id ? 0.42 : 0.3;
+      const attackLuck = Math.random() * 12;
+      const defenceLuck = Math.random() * 10;
+      const strike = combatPower(crew) * attackMultiplier + attackLuck;
+      const defence = combatPower(rival) * defenceMultiplier + defenceLuck;
+      const attackerSnapshot = combatSide(crew, strike, [`Morale ${crew.morale}% ×${attackMultiplier.toFixed(2)}`, `Street luck +${attackLuck.toFixed(1)}`]);
+      const defenderSnapshot = combatSide(rival, defence, [rival.watchId === crew.id ? "Watch order active" : "Standard ambush defence", `Defence ×${defenceMultiplier.toFixed(2)}`, `Street luck +${defenceLuck.toFixed(1)}`]);
       crew.heat = clamp(crew.heat + 12);
       if (strike > defence) {
         const losses = takeLosses(rival, 2 + Math.floor((strike - defence) / 10));
+        defenderSnapshot.losses = losses;
         rival.morale = clamp(rival.morale - 12); crew.notoriety = clamp(crew.notoriety + 8);
         report = `${crew.name} ambushed ${rival.name}, costing them ${losses} members.`;
-      } else { takeLosses(crew, 1); crew.morale = clamp(crew.morale - 5); report = `${rival.name} anticipated ${crew.name}'s ambush.`; }
+      } else { attackerSnapshot.losses = takeLosses(crew, 1); crew.morale = clamp(crew.morale - 5); report = `${rival.name} anticipated ${crew.name}'s ambush.`; }
+      lastCombat = { id: `${state.round}-${state.activeCrew}-${state.ordersUsed}-${Date.now()}`, kind: "Ambush", location: targetBlock.district, outcome: report, attacker: attackerSnapshot, defender: defenderSnapshot };
     }
   }
 
@@ -301,29 +353,39 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
     } else {
       const defender = target.owner === null ? null : crews[target.owner];
       const allianceSupport = crew.allyId !== null ? combatPower(crews[crew.allyId]) * 0.08 : 0;
-      const attack = combatPower(crew) * (0.48 + crew.morale / 220) + allianceSupport + Math.random() * 15;
+      const attackMultiplier = 0.48 + crew.morale / 220;
+      const attackLuck = Math.random() * 15;
+      const attack = combatPower(crew) * attackMultiplier + allianceSupport + attackLuck;
+      const defenceMultiplier = defender?.watchId === crew.id ? 0.62 : 0.52;
+      const defenceLuck = defender ? Math.random() * 14 : Math.random() * 10;
       const defence = defender
-        ? combatPower(defender) * (defender.watchId === crew.id ? 0.62 : 0.52) + defender.morale / 5 + target.value / 8 + Math.random() * 14
-        : target.value / 6 + Math.random() * 10;
+        ? combatPower(defender) * defenceMultiplier + defender.morale / 5 + target.value / 8 + defenceLuck
+        : target.value / 6 + defenceLuck;
+      const attackModifiers = [`Morale ${crew.morale}% ×${attackMultiplier.toFixed(2)}`, ...(allianceSupport ? [`Alliance support +${allianceSupport.toFixed(1)}`] : []), `Street luck +${attackLuck.toFixed(1)}`];
+      const attackerSnapshot = combatSide(crew, attack, attackModifiers);
+      const defenderSnapshot: CombatSide = defender
+        ? combatSide(defender, defence, [defender.watchId === crew.id ? "Watch order active" : `Defence ×${defenceMultiplier.toFixed(2)}`, `Morale +${(defender.morale / 5).toFixed(1)}`, `Block cover +${(target.value / 8).toFixed(1)}`, `Street luck +${defenceLuck.toFixed(1)}`])
+        : { crewId: null, name: "Local resistance", color: "#8b949b", recruits: 0, punks: 0, pros: 0, handguns: 0, machineGuns: 0, baseStrength: 0, modifiers: [`Block resistance +${(target.value / 6).toFixed(1)}`, `Street luck +${defenceLuck.toFixed(1)}`], totalStrength: defence, losses: 0 };
       crew.heat = clamp(crew.heat + 7);
       if (attack >= defence) {
         if (defender) {
           defender.blocks = Math.max(0, defender.blocks - 1);
-          takeLosses(defender, 2);
+          defenderSnapshot.losses = takeLosses(defender, 2);
           defender.morale = clamp(defender.morale - 8);
         }
         target.owner = crew.id;
         crew.blocks += 1;
-        takeLosses(crew, 1);
+        attackerSnapshot.losses = takeLosses(crew, 1);
         crew.notoriety = clamp(crew.notoriety + (defender ? 9 : 5));
         report = defender
           ? `${crew.name} forced ${defender.name} out of ${target.district}.`
           : `${crew.name} took a ${target.building.toLowerCase()} block in ${target.district}.`;
       } else {
-        takeLosses(crew, 2);
+        attackerSnapshot.losses = takeLosses(crew, 2);
         crew.morale = clamp(crew.morale - 6);
         report = `${crew.name} was turned back at ${target.district}.`;
       }
+      lastCombat = { id: `${state.round}-${state.activeCrew}-${state.ordersUsed}-${Date.now()}`, kind: "Turf attack", location: `${target.district} · ${target.building}`, outcome: report, attacker: attackerSnapshot, defender: defenderSnapshot };
     }
   }
 
@@ -358,6 +420,7 @@ function resolveAction(state: GameState, action: ActionId, targetId?: number): G
     ordersUsed,
     round,
     winner,
+    lastCombat,
     log: [report, ...state.log].filter(Boolean).slice(0, 8),
   };
 }
@@ -386,6 +449,41 @@ function chooseBotMove(state: GameState): { action: ActionId; target?: number } 
     return { action: "claim", target: ranked[0] };
   }
   return { action: "racket" };
+}
+
+function weaponAssignments(side: CombatSide) {
+  const ranks = [
+    { name: "Pros", available: side.pros },
+    { name: "Punks", available: side.punks },
+    { name: "Recruits", available: side.recruits },
+  ];
+  let machineGuns = side.machineGuns;
+  let handguns = side.handguns;
+  return ranks.map((rank) => {
+    const machine = Math.min(rank.available, machineGuns); machineGuns -= machine;
+    const handgun = Math.min(rank.available - machine, handguns); handguns -= handgun;
+    const unarmed = rank.available - machine - handgun;
+    return `${rank.available} ${rank.name}: ${machine} MG · ${handgun} HG · ${unarmed} unarmed`;
+  });
+}
+
+function CombatSideCard({ side, label }: { side: CombatSide; label: string }) {
+  return (
+    <article className="combat-side" style={{ "--combat-color": side.color } as React.CSSProperties}>
+      <header><span>{label}</span><b>{side.totalStrength.toFixed(1)}</b></header>
+      <h4>{side.name}</h4>
+      {side.crewId !== null ? (
+        <>
+          <div className="combat-ranks"><span>Rank force</span><b>{side.recruits}R ×1 · {side.punks}P ×2.2 · {side.pros}Pro ×4.5</b></div>
+          <div className="combat-ranks"><span>Weapon force</span><b>{side.handguns} HG ×2.5 · {side.machineGuns} MG ×7</b></div>
+          <div className="weapon-loadout">{weaponAssignments(side).map((line) => <small key={line}>{line}</small>)}</div>
+        </>
+      ) : <div className="combat-ranks"><span>Defence</span><b>Block value and local resistance</b></div>}
+      <div className="combat-base"><span>Base strength</span><b>{side.baseStrength.toFixed(1)}</b></div>
+      <ul>{side.modifiers.map((modifier) => <li key={modifier}>{modifier}</li>)}</ul>
+      <footer><span>Losses</span><b>{side.losses}</b></footer>
+    </article>
+  );
 }
 
 function CrewMark({ crew, compact = false }: { crew: Pick<Crew, "id" | "color">; compact?: boolean }) {
@@ -513,6 +611,15 @@ export default function CrimeCity() {
             </div>
             <div className="intel-panel">
               <div className="panel-heading"><span>Street wire</span><b>Live</b></div>
+              {game.lastCombat && (
+                <details className="combat-report" open>
+                  <summary><span>Fight report · {game.lastCombat.kind}</span><b>{game.lastCombat.attacker.totalStrength.toFixed(1)} — {game.lastCombat.defender.totalStrength.toFixed(1)}</b></summary>
+                  <div className="combat-location">{game.lastCombat.location}</div>
+                  <CombatSideCard side={game.lastCombat.attacker} label="Attacker" />
+                  <CombatSideCard side={game.lastCombat.defender} label="Defender" />
+                  <p className="combat-outcome">{game.lastCombat.outcome}</p>
+                </details>
+              )}
               <div className="log-list">
                 {game.log.map((item, i) => <p key={`${item}-${i}`}><span>{String(i + 1).padStart(2, "0")}</span>{item}</p>)}
               </div>
